@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>COMMAND CENTER SIAGA DESA</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+* { box-sizing: border-box; margin:0; padding:0; }
+body, html { font-family:'Segoe UI', sans-serif; background:#0d1b2a; color:white; min-height:100vh; }
+header { display:flex; flex-direction:column; align-items:center; justify-content:center; background:#b71c1c; padding:15px; text-align:center; box-shadow:0 2px 5px rgba(0,0,0,0.5); }
+header h1 { font-size:1.8rem; font-weight:bold; color:#ffcc00; animation:blink 1.5s infinite; }
+header .info { font-size:1.2rem; font-weight:bold; margin-top:5px; color:#ffffff; }
+@keyframes blink {0%,50%,100%{opacity:1;}25%,75%{opacity:0;}}
+
+.dashboard { display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-start; }
+.form-container { background:#1b2a41; padding:20px; margin:15px; border-radius:10px; flex:1 1 350px; max-width:400px; }
+.form-container h2 { text-align:center; margin-bottom:15px; color:#ffcc00; }
+.form-container label { display:block; margin-bottom:5px; color:#ffcc00; font-size:0.9rem; }
+.form-container input, .form-container select, .form-container textarea, .form-container button { width:100%; padding:10px; margin-bottom:10px; border-radius:5px; border:1px solid #333; font-size:1rem; background:#0d1b2a; color:white; }
+button { background:#ffcc00; color:#0d1b2a; font-weight:bold; cursor:pointer; transition:0.3s; }
+button:hover { background:#e6b800; }
+.rt-rw-wrapper { display:flex; gap:10px; }
+.rt-rw-wrapper .field { flex:1; display:flex; flex-direction:column; }
+#map { flex:2 1 600px; height:500px; margin:15px; border-radius:10px; border:2px solid #ffcc00; }
+@media(max-width:768px){ .dashboard{ flex-direction:column; align-items:center; } .form-container,#map{ width:90%; margin:10px; } }
+
+.blink-marker { width:30px; height:30px; border-radius:50%; border:3px solid white; text-align:center; line-height:30px; font-weight:bold; font-size:0.8rem; animation:blink 1s infinite; }
+.blink-banjir { background-color:#007bff; color:white; }
+.blink-kebakaran { background-color:#ff0000; color:white; }
+.blink-kecelakaan { background-color:#ff8000; color:white; }
+.blink-pencurian { background-color:#ffff00; color:#000; }
+.blink-longsor { background-color:#800080; color:white; }
+.blink-lainnya { background-color:#00ff00; color:#000; }
+
+#video { width:100%; border-radius:5px; margin-bottom:10px; display:none; }
+</style>
+</head>
+<body>
+
+<header>
+    <h1>COMMAND CENTER SIAGA DESA</h1>
+    <div class="info">KECAMATAN: Badean | KABUPATEN: Bondowoso</div>
+</header>
+
+<div class="dashboard">
+    <div class="form-container">
+        <h2>LAPOR KONDISI DARURAT</h2>
+        <form id="laporForm">
+            <label for="nama">Nama Pelapor</label>
+            <input type="text" id="nama" placeholder="Nama Pelapor" required>
+
+            <div class="rt-rw-wrapper">
+                <div class="field"><label for="rt">RT</label><input type="number" id="rt" placeholder="RT" required></div>
+                <div class="field"><label for="rw">RW</label><input type="number" id="rw" placeholder="RW" required></div>
+            </div>
+
+            <label for="dusun">Dusun</label>
+            <input type="text" id="dusun" placeholder="Dusun" required>
+
+            <label for="desa">Desa</label>
+            <input type="text" id="desa" placeholder="Desa" required>
+
+            <label for="kondisi">Kondisi</label>
+            <select id="kondisi" required>
+                <option value="">--Pilih Kondisi--</option>
+                <option value="Pencurian">Pencurian</option>
+                <option value="Banjir">Banjir</option>
+                <option value="Longsor">Longsor</option>
+                <option value="Kebakaran">Kebakaran</option>
+                <option value="Kecelakaan">Kecelakaan</option>
+                <option value="Lainnya">Lainnya</option>
+            </select>
+
+            <label for="keterangan">Keterangan</label>
+            <textarea id="keterangan" placeholder="Keterangan"></textarea>
+
+            <button type="button" id="ambilFotoBtn">📷 Ambil Foto</button>
+            <video id="video" autoplay></video>
+            <canvas id="canvas" style="display:none;"></canvas>
+
+            <button type="submit">Kirim Laporan</button>
+        </form>
+    </div>
+
+    <div id="map"></div>
+</div>
+
+<audio id="alarmAudio"></audio>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+var map = L.map('map').setView([-7.9666, 113.8021], 14);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution:'© OpenStreetMap' }).addTo(map);
+
+var alarmAudio = document.getElementById('alarmAudio');
+var video = document.getElementById('video');
+var canvas = document.getElementById('canvas');
+var fotoData = null;
+var laporanList = [];
+
+var kondisiMap = {
+    "Banjir": { class:"blink-banjir", audio:"banjir.mp3" },
+    "Kebakaran": { class:"blink-kebakaran", audio:"kebakaran.mp3" },
+    "Kecelakaan": { class:"blink-kecelakaan", audio:"kecelakaan.mp3" },
+    "Pencurian": { class:"blink-pencurian", audio:"pencurian.mp3" },
+    "Longsor": { class:"blink-longsor", audio:"longsor.mp3" },
+    "Lainnya": { class:"blink-lainnya", audio:"lainnya.mp3" }
+};
+
+// AMBIL FOTO DARI KAMERA DENGAN FACINGMODE
+document.getElementById('ambilFotoBtn').addEventListener('click', function(){
+    if(navigator.mediaDevices && navigator.mediaDevices.getUserMedia){
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal:"environment" } } })
+        .then(function(stream){
+            video.srcObject = stream;
+            video.style.display = 'block';
+            alert('Klik video untuk mengambil foto');
+            video.addEventListener('click', function(){
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                canvas.getContext('2d').drawImage(video, 0, 0);
+                fotoData = canvas.toDataURL('image/png');
+                video.style.display = 'none';
+                stream.getTracks().forEach(track => track.stop());
+                alert('Foto berhasil diambil!');
+            }, { once:true });
+        })
+        .catch(function(err){ alert('Gagal mengakses kamera: '+err); });
+    } else { alert('Kamera tidak didukung browser ini.'); }
+});
+
+function tambahMarker(laporan){
+    laporanList.push(laporan);
+
+    var blinkClass = kondisiMap[laporan.kondisi] ? kondisiMap[laporan.kondisi].class : "blink-lainnya";
+    var blinkIcon = L.divIcon({
+        className:'blink-marker '+blinkClass,
+        iconSize:[30,30], iconAnchor:[15,15],
+        html: laporan.kondisi[0].toUpperCase()
+    });
+
+    var popupHtml = `
+        <b>${laporan.kondisi}</b><br>
+        <b>Nama Pelapor:</b> ${laporan.nama}<br>
+        <b>RT/RW:</b> ${laporan.rt}/${laporan.rw}<br>
+        <b>Dusun:</b> ${laporan.dusun}<br>
+        <b>Desa:</b> ${laporan.desa}<br>
+        <b>Keterangan:</b> ${laporan.keterangan}<br>
+    `;
+    if(laporan.foto){
+        popupHtml += `<img src="${laporan.foto}" style="width:100%; margin-top:5px; border-radius:5px;">`;
+    }
+
+    L.marker([laporan.lat, laporan.lon], { icon: blinkIcon })
+    .addTo(map)
+    .bindPopup(popupHtml)
+    .openPopup();
+
+    var group = L.featureGroup(laporanList.map(l => L.marker([l.lat, l.lon])));
+    map.fitBounds(group.getBounds().pad(0.5));
+
+    var audioSrc = kondisiMap[laporan.kondisi] ? kondisiMap[laporan.kondisi].audio : "";
+    if(audioSrc){
+        alarmAudio.src = audioSrc;
+        alarmAudio.load();
+        alarmAudio.play().catch(err => console.log("Audio gagal diputar:", err));
+    }
+}
+
+document.getElementById('laporForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    var nama = document.getElementById('nama').value;
+    var rt = document.getElementById('rt').value;
+    var rw = document.getElementById('rw').value;
+    var dusun = document.getElementById('dusun').value;
+    var desa = document.getElementById('desa').value;
+    var kondisi = document.getElementById('kondisi').value;
+    var keterangan = document.getElementById('keterangan').value;
+
+    if(navigator.geolocation){
+        navigator.geolocation.getCurrentPosition(function(position){
+            var lat = position.coords.latitude;
+            var lon = position.coords.longitude;
+
+            var laporan = { nama, rt, rw, dusun, desa, kondisi, keterangan, lat, lon, foto: fotoData };
+            tambahMarker(laporan);
+
+            document.getElementById('laporForm').reset();
+            fotoData = null;
+        }, function(error){
+            alert('Gagal mendapatkan lokasi GPS. Pastikan lokasi diaktifkan.');
+        });
+    } else { alert('Geolocation tidak didukung browser ini.'); }
+});
+</script>
+</body>
+</html>
